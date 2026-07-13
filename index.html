@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Web テトリス</title>
+    <style>
+        body {
+            background-color: #2c3e50;
+            color: #ecf0f1;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            margin-top: 50px;
+        }
+        h1 {
+            margin: 0 0 20px 0;
+        }
+        .game-container {
+            display: flex;
+            gap: 20px;
+        }
+        canvas {
+            background-color: #34495e;
+            border: 2px solid #bdc3c7;
+            box-shadow: 0 0 10px rgba(0,0,0,0.5);
+        }
+        .side-panel {
+            display: flex;
+            flex-direction: column;
+            justify-content: flex-start;
+        }
+        .score-box {
+            background-color: #34495e;
+            padding: 15px;
+            border: 2px solid #bdc3c7;
+            text-align: center;
+            font-size: 24px;
+            margin-bottom: 20px;
+        }
+        .controls {
+            background-color: #34495e;
+            padding: 15px;
+            border: 2px solid #bdc3c7;
+            font-size: 14px;
+            line-height: 1.8;
+        }
+        button {
+            padding: 10px 20px;
+            font-size: 16px;
+            cursor: pointer;
+            background-color: #e74c3c;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            margin-top: 10px;
+        }
+        button:hover {
+            background-color: #c0392b;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>TETRIS</h1>
+    
+    <div class="game-container">
+        <canvas id="tetris" width="300" height="600"></canvas>
+        
+        <div class="side-panel">
+            <div class="score-box">
+                SCORE<br>
+                <span id="score">0</span>
+            </div>
+            
+            <div class="controls">
+                <b>操作方法</b><br>
+                ← → : 左右移動<br>
+                ↑ : 回転<br>
+                ↓ : 落下加速
+            </div>
+            
+            <button onclick="resetGame()">最初からやり直す</button>
+        </div>
+    </div>
+
+<script>
+    const canvas = document.getElementById('tetris');
+    const context = canvas.getContext('2d');
+    const scoreElement = document.getElementById('score');
+
+    // ブロックのサイズと盤面のサイズ（10列 x 20行）
+    const BLOCK_SIZE = 30;
+    const COLS = 10;
+    const ROWS = 20;
+
+    context.scale(BLOCK_SIZE, BLOCK_SIZE);
+
+    // テトリミノの色
+    const COLORS = [
+        null,
+        '#00FFFF', // I (水色)
+        '#0000FF', // J (青)
+        '#FFA500', // L (オレンジ)
+        '#FFFF00', // O (黄色)
+        '#00FF00', // S (緑)
+        '#800080', // T (紫)
+        '#FF0000'  // Z (赤)
+    ];
+
+    // テトリミノの形状
+    const PIECES = [
+        [],
+        // I
+        [
+            [0,0,0,0],
+            [1,1,1,1],
+            [0,0,0,0],
+            [0,0,0,0]
+        ],
+        // J
+        [
+            [2,0,0],
+            [2,2,2],
+            [0,0,0]
+        ],
+        // L
+        [
+            [0,0,3],
+            [3,3,3],
+            [0,0,0]
+        ],
+        // O
+        [
+            [4,4],
+            [4,4]
+        ],
+        // S
+        [
+            [0,5,5],
+            [5,5,0],
+            [0,0,0]
+        ],
+        // T
+        [
+            [0,6,0],
+            [6,6,6],
+            [0,0,0]
+        ],
+        // Z
+        [
+            [7,7,0],
+            [0,7,7],
+            [0,0,0]
+        ]
+    ];
+
+    let board = createMatrix(COLS, ROWS);
+    let score = 0;
+    let dropCounter = 0;
+    let dropInterval = 1000;
+    let lastTime = 0;
+    let gameOver = false;
+
+    const player = {
+        pos: {x: 0, y: 0},
+        matrix: null,
+    };
+
+    // 2次元配列（盤面）の初期化
+    function createMatrix(w, h) {
+        const matrix = [];
+        while (h--) {
+            matrix.push(new Array(w).fill(0));
+        }
+        return matrix;
+    }
+
+    // ブロックと盤面の衝突判定
+    function collide(board, player) {
+        const m = player.matrix;
+        const o = player.pos;
+        for (let y = 0; y < m.length; ++y) {
+            for (let x = 0; x < m[y].length; ++x) {
+                if (m[y][x] !== 0 &&
+                   (board[y + o.y] && board[y + o.y][x + o.x]) !== 0) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    // 盤面にブロックを固定する
+    function merge(board, player) {
+        player.matrix.forEach((row, y) => {
+            row.forEach((value, x) => {
+                if (value !== 0) {
+                    board[y + player.pos.y][x + player.pos.x] = value;
+                }
+            });
+        });
+    }
+
+    // 揃ったラインを消去する
+    function sweep() {
+        let rowCount = 1;
+        outer: for (let y = board.length - 1; y >= 0; --y) {
+            for (let x = 0; x < board[y].length; ++x) {
+                if (board[y][x] === 0) {
+                    continue outer;
+                }
+            }
+            const row = board.splice(y, 1)[0].fill(0);
+            board.unshift(row);
+            ++y;
+
+            score += rowCount * 100;
+            rowCount *= 2;
+        }
+    }
+
+    // ブロックの描画
+    function drawMatrix(matrix, offset) {
+        matrix.forEach((row, y) => {
+            row.forEach((value, x) => {
+                if (value !== 0) {
+                    context.fillStyle = COLORS[value];
+                    context.fillRect(x + offset.x, y + offset.y, 1, 1);
+                    
+                    // ブロックの枠線
+                    context.lineWidth = 0.05;
+                    context.strokeStyle = '#2c3e50';
+                    context.strokeRect(x + offset.x, y + offset.y, 1, 1);
+                }
+            });
+        });
+    }
+
+    // 画面全体の描画
+    function draw() {
+        context.fillStyle = '#34495e';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        
+        drawMatrix(board, {x: 0, y: 0});
+        drawMatrix(player.matrix, player.pos);
+    }
+
+    // ブロックの自然落下
+    function playerDrop() {
+        player.pos.y++;
+        if (collide(board, player)) {
+            player.pos.y--;
+            merge(board, player);
+            playerReset();
+            sweep();
+            updateScore();
+        }
+        dropCounter = 0;
+    }
+
+    // ブロックの左右移動
+    function playerMove(dir) {
+        player.pos.x += dir;
+        if (collide(board, player)) {
+            player.pos.x -= dir;
+        }
+    }
+
+    // 新しいブロックの生成
+    function playerReset() {
+        const pieces = '1234567';
+        const type = pieces[Math.floor(Math.random() * pieces.length)];
+        player.matrix = PIECES[type];
+        player.pos.y = 0;
+        player.pos.x = Math.floor(COLS / 2) - Math.floor(player.matrix[0].length / 2);
+        
+        // 生成時に衝突していたらゲームオーバー
+        if (collide(board, player)) {
+            gameOver = true;
+        }
+    }
+
+    // ブロックの回転処理
+    function playerRotate(dir) {
+        const pos = player.pos.x;
+        let offset = 1;
+        rotate(player.matrix, dir);
+        
+        // 壁キック（回転時に壁にめり込まないようにする処理）
+        while (collide(board, player)) {
+            player.pos.x += offset;
+            offset = -(offset + (offset > 0 ? 1 : -1));
+            if (offset > player.matrix[0].length) {
+                rotate(player.matrix, -dir); // 回転キャンセル
+                player.pos.x = pos;
+                return;
+            }
+        }
+    }
+
+    // 行列の回転（時計回り）
+    function rotate(matrix, dir) {
+        for (let y = 0; y < matrix.length; ++y) {
+            for (let x = 0; x < y; ++x) {
+                [
+                    matrix[x][y],
+                    matrix[y][x],
+                ] = [
+                    matrix[y][x],
+                    matrix[x][y],
+                ];
+            }
+        }
+        if (dir > 0) {
+            matrix.forEach(row => row.reverse());
+        } else {
+            matrix.reverse();
+        }
+    }
+
+    function updateScore() {
+        scoreElement.innerText = score;
+    }
+
+    // ゲームのメインループ
+    function update(time = 0) {
+        if (gameOver) {
+            context.fillStyle = 'rgba(0,0,0,0.7)';
+            context.fillRect(0, 0, canvas.width, canvas.height);
+            context.fillStyle = 'white';
+            context.font = '1px Arial';
+            context.textAlign = 'center';
+            context.fillText('GAME OVER', COLS / 2, ROWS / 2);
+            return;
+        }
+
+        const deltaTime = time - lastTime;
+        lastTime = time;
+
+        dropCounter += deltaTime;
+        if (dropCounter > dropInterval) {
+            playerDrop();
+        }
+
+        draw();
+        requestAnimationFrame(update);
+    }
+
+    function resetGame() {
+        board = createMatrix(COLS, ROWS);
+        score = 0;
+        updateScore();
+        gameOver = false;
+        playerReset();
+        update();
+    }
+
+    // キーボード入力の受付
+    document.addEventListener('keydown', event => {
+        if (gameOver) return;
+        
+        if (event.keyCode === 37) { // 左
+            playerMove(-1);
+        } else if (event.keyCode === 39) { // 右
+            playerMove(1);
+        } else if (event.keyCode === 40) { // 下
+            playerDrop();
+        } else if (event.keyCode === 38) { // 上
+            playerRotate(1);
+        }
+    });
+
+    // ゲームスタート
+    playerReset();
+    updateScore();
+    update();
+
+</script>
+</body>
+</html>
